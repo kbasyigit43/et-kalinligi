@@ -1,7 +1,7 @@
 /* Et Kalınlığı Takip — servis çalışanı
    Panel (index.html): önce ağ (değişmediyse 304 ile ücretsiz doğrulanır), ağ yoksa son kopya.
    Simge ve manifest: önce önbellek, arkada güncelle. Başka sitelere (yazı tipleri vb.) karışmaz. */
-const CACHE = 'ekt-v1';
+const CACHE = 'ekt-v2';
 const PANEL = new URL('index.html', self.registration.scope).href;
 const STATIC = ['manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png']
   .map(u => new URL(u, self.registration.scope).href);
