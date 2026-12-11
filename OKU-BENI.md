@@ -62,3 +62,6 @@ Panelin üst çubuğunda **⬆ GitHub'a yükle** düğmesi var (yalnızca bilgis
 - Herkese açık depoda panel verisi, adresi bilen herkes tarafından okunabilir; şifre yalnızca ekran kilididir, şifreleme değildir. Veri gizli kalsın istiyorsan özel (private) depo kullan (Pages için ücretli plan gerekebilir).
 - Dosya büyükse (50 MB üstü) GitHub uyarı verir, 100 MB üstünü reddeder. Her yükleme depo geçmişini büyütür.
 - Bilgisayardaki dosyayı yine "Değişiklikleri kaydet" ile kaydet; GitHub yüklemesi bunun yerine geçmez.
+
+### Dosya çok büyükse ("422 … too large")
+GitHub ~60 MB'lık dosyayı reddediyor. Veriyi yükledikten sonra **Ayarlar → Yönetici alanı → İzometri resimlerini küçült**'e bas (önce JSON yedeği al). Resimler JPEG'e çevrilir, panel yaklaşık 4 kat küçülür; noktaların konumu bozulmaz. Sonra **Değişiklikleri kaydet** ve **GitHub'a yükle**.

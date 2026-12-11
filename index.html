@@ -4885,8 +4885,9 @@ function ghErr(e){
   if(s === 401) return 'Anahtar geçersiz veya süresi dolmuş (401).';
   if(s === 403) return 'İzin yok veya istek sınırı doldu (403). Anahtarın “Contents: Read and write” iznine sahip olduğundan emin olun. (' + m + ')';
   if(s === 404) return 'Depo ya da dal bulunamadı, veya anahtarın bu depoya erişimi yok (404).';
+  if(s === 422 && /too large/i.test(m)) return 'Dosya GitHub için çok büyük (422). Ayarlar → Yönetici alanı → “İzometri resimlerini küçült” ile dosyayı küçültüp tekrar deneyin.';
   if(s === 409 || s === 422) return 'GitHub işlemi reddetti (' + s + '): ' + m + ' — tekrar deneyin.';
-  if(s === 413) return 'Dosya GitHub API sınırını aşıyor (413).';
+  if(s === 413) return 'Dosya GitHub API sınırını aşıyor (413). Ayarlar → Yönetici alanı → “İzometri resimlerini küçült” ile dosyayı küçültün.';
   if(!s) return 'GitHub\'a ulaşılamadı: ' + m + ' (internet bağlantısını kontrol edin).';
   return m + ' (' + s + ')';
 }
@@ -4918,10 +4919,46 @@ function ghPagesUrl(cfg){ return 'https://' + cfg.owner.toLowerCase() + '.github
 function ghMsg(t, good){ var e = $('#auG_msg'); if(!e) return; e.textContent = t || ''; e.style.color = good ? 'var(--ok)' : 'var(--crit)'; }
 function ghFmtMb(n){ return (n / 1048576).toFixed(n > 10485760 ? 0 : 1) + ' MB'; }
 
+/* ---- İzometri resimlerini küçült (PNG -> JPEG, en çok 2400 px) ---- */
+function shAuxBytes(){ var n = 0; Object.keys(aux.iso.drawings).forEach(function(k){ n += (aux.iso.drawings[k].img || '').length; }); return n; }
+function shHtml(){
+  var n = Object.keys(aux.iso.drawings).length;
+  return '<h3 style="font-size:16px;margin:18px 0 6px">İzometri resimlerini küçült</h3>' +
+    '<p class="hint" style="margin:0 0 8px">Şu an ' + n + ' çizim, toplam ' + ghFmtMb(shAuxBytes()) + '. GitHub çok büyük dosyaları reddeder; resimler JPEG’e çevrilip en çok 2400 piksel genişliğe indirilince dosya birkaç kat küçülür. Noktaların konumu bozulmaz. <b>Geri alınamaz</b>: önce JSON yedeği alın.</p>' +
+    '<div class="row-flex"><button class="btn" data-sh="go"' + (n ? '' : ' disabled') + '>Resimleri küçült</button></div>' +
+    '<p class="hint" id="shMsg" style="min-height:1.3em;margin:8px 0 0"></p>';
+}
+function shLoad(url){ return new Promise(function(res, rej){ var im = new Image(); im.onload = function(){ res(im); }; im.onerror = function(){ rej(new Error('Resim açılamadı')); }; im.src = url; }); }
+function shRun(){
+  var msg = $('#shMsg'), keys = Object.keys(aux.iso.drawings), before = shAuxBytes(), i = 0, changed = 0;
+  function say(t){ if(msg) msg.textContent = t; }
+  function next(){
+    if(i >= keys.length){
+      if(changed){ urlCache = {}; auxSave('Resimler küçültüldü: ' + ghFmtMb(before) + ' → ' + ghFmtMb(shAuxBytes()) + '. Şimdi “Değişiklikleri kaydet” deyin.'); render(); }
+      else say('Küçültülecek resim kalmadı (zaten küçük).');
+      return;
+    }
+    var d = aux.iso.drawings[keys[i++]]; say('Küçültülüyor… ' + i + '/' + keys.length);
+    shLoad(d.img).then(function(im){
+      var W = im.naturalWidth, H = im.naturalHeight, r = Math.min(1, 2400 / W), w = Math.round(W * r), h = Math.round(H * r);
+      var c = document.createElement('canvas'); c.width = w; c.height = h;
+      var g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.drawImage(im, 0, 0, w, h);
+      var out = c.toDataURL('image/jpeg', 0.8); c.width = c.height = 0;
+      if(out.length < d.img.length * 0.9){ d.img = out; d.w = w; d.h = h; changed++; }
+      setTimeout(next, 0);
+    }).catch(function(e){ say('Hata: ' + e.message); });
+  }
+  next();
+}
+document.addEventListener('click', function(e){
+  var t = e.target.closest ? e.target.closest('[data-sh="go"]') : null; if(!t || (window.KAuth && KAuth.readOnly)) return;
+  confirmBox('Tüm izometri resimleri JPEG’e çevrilip küçültülecek. Bu işlem geri alınamaz (JSON yedeğiniz varsa sorun olmaz). Devam edilsin mi?', 'Küçült', shRun);
+});
+
 function ghAdminHtml(){
   var c = ghCfg() || {}, saved = !!(c.token);
   var f = function(id, lab, val, type, ph){ return '<div class="field"><label for="' + id + '">' + lab + '</label><input type="' + (type || 'text') + '" id="' + id + '" value="' + esc(val || '') + '" placeholder="' + esc(ph || '') + '" autocomplete="off" spellcheck="false"></div>'; };
-  return '<h3 style="font-size:16px;margin:18px 0 6px">GitHub bağlantısı (isteğe bağlı)</h3>' +
+  return shHtml() + '<h3 style="font-size:16px;margin:18px 0 6px">GitHub bağlantısı (isteğe bağlı)</h3>' +
     '<p class="hint" style="margin:0 0 8px">Bağlayınca üst çubuktaki <b>“GitHub’a yükle”</b> düğmesi paneli tek tıkla depoya gönderir ve telefondaki sürüm güncellenir. ' +
     'Anahtarı <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com/settings/personal-access-tokens/new</a> adresinden oluşturun: ' +
     '<b>Only select repositories</b> → yalnızca bu depo; izinler: <b>Contents: Read and write</b> (ve Pages sayfasını panelden açmak isterseniz <b>Pages: Read and write</b>). Anahtar yalnızca bu tarayıcıda saklanır.</p>' +
