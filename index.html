@@ -5147,6 +5147,131 @@ function ghRun(cfg, blob){
 
 auxInit();
 
+
+/* ================================================================
+   TELEFON İZOMETRİ GÖRÜNÜMÜ (yalnızca salt okunur modda):
+   arama -> çizimde göster, çizimde noktaya dokun -> ölçüm kayıtları
+   ================================================================ */
+var PH = { q: '', show: false };
+function phRO(){ return !!(window.KAuth && KAuth.readOnly); }
+function phCss(){
+  if(document.getElementById('phStyle')) return;
+  var s = document.createElement('style'); s.id = 'phStyle';
+  s.textContent =
+    '.phs input{width:100%;box-sizing:border-box;font-size:17px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}' +
+    '.phs{margin:0 0 10px}.phr{display:flex;flex-direction:column;gap:6px;margin-top:8px}' +
+    '.phi{display:flex;gap:10px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);cursor:pointer;text-align:left;width:100%;font:inherit;color:inherit}' +
+    '.phi .dot{width:12px;height:12px;border-radius:50%;flex:none;background:var(--mk,#6b7785)}.phi .dot.ok{--mk:var(--ok)}.phi .dot.warn{--mk:var(--warn)}.phi .dot.crit{--mk:var(--crit)}' +
+    '.phi b{display:block;font-size:15px}.phi small{color:var(--muted);font-size:12.5px}.phi .tag{margin-left:auto;font-size:12px;color:var(--muted);text-align:right;flex:none;max-width:38%}' +
+    '.phi.grp{border-style:dashed;background:transparent}' +
+    '.phbar{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:0 0 8px;padding:8px 12px;border-radius:10px;background:var(--surface-2,#eef2f6);font-size:14px}' +
+    'body.ph-izo #ctl{display:none!important}' +
+    'body.ph-izo [data-iz="rotL"],body.ph-izo [data-iz="rotR"],body.ph-izo [data-izc="planHi"],body.ph-izo label.lg:has([data-izc="planHi"]){display:none!important}' +
+    '.izo{display:flex!important;flex-direction:column;max-width:100%}.izo>*{min-width:0;max-width:100%;box-sizing:border-box}.izo select{max-width:100%}.izo-main{order:-1;padding:8px!important}.izo-main .iztool{flex-wrap:wrap}' +
+    '.izo-main .isov{height:60vh!important;min-height:300px!important}' +
+    '.phlist{margin-top:12px}.phlist>summary{cursor:pointer;font-weight:600;padding:8px 0}' +
+    '#phSheet{position:fixed;left:0;right:0;bottom:0;z-index:60;max-height:55vh;overflow:auto;background:var(--surface);border-top-left-radius:16px;border-top-right-radius:16px;box-shadow:0 -6px 24px rgba(0,0,0,.28);padding:14px 16px 24px}' +
+    '#phSheet h3{margin:0;font-size:18px}#phSheet .sub{color:var(--muted);font-size:13px;margin-top:2px}' +
+    '.phy{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:8px}.phy .row{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}' +
+    '.phy .vals{display:flex;gap:14px;flex-wrap:wrap;margin-top:4px;font-size:14px}.phy .vals span{color:var(--muted);font-size:12px;display:block}';
+  document.head.appendChild(s);
+}
+function phTok(q){ return KP.norm(q).split(' ').filter(Boolean); }
+function phHay(id){ var p = db.points[id]; return KP.norm([p.system, p.location, p.name, p.projectNo, p.drawing].join(' ')); }
+function phSearchHtml(){
+  var q = PH.q.trim(), t = phTok(q);
+  if(!t.length) return '';
+  var ids = orderedIds().filter(function(id){ var h = phHay(id); return t.every(function(x){ return h.indexOf(x) >= 0; }); });
+  var sysSeen = {}, groups = [];
+  ids.forEach(function(id){ var p = db.points[id]; if(!sysSeen[p.system]){ var sh = KP.norm(p.system); if(t.every(function(x){ return sh.indexOf(x) >= 0; })){ sysSeen[p.system] = 1; groups.push(p.system); } } });
+  if(!ids.length) return '<p class="hint">Eşleşen nokta yok.</p>';
+  var h = '';
+  groups.slice(0, 3).forEach(function(sy){
+    var n = ids.filter(function(id){ return db.points[id].system === sy; }).length;
+    h += '<button class="phi grp" data-ph="sys" data-s="' + esc(sy) + '"><div><b>Bölge: ' + esc(sy) + '</b><small>' + n + ' nokta · çizimde göster</small></div></button>';
+  });
+  ids.slice(0, 12).forEach(function(id){
+    var p = db.points[id], s = stCls(id), d = drawingOfId(id), mk = markOf(id);
+    h += '<button class="phi" data-ph="pt" data-id="' + id + '"><span class="dot ' + s.cls + '"></span><div style="min-width:0"><b>' + esc(p.name) + '</b><small>' + esc(p.system) + (p.location ? ' · ' + esc(p.location) : '') + '</small></div><span class="tag">' + (d ? (mk ? 'çizimde göster' : 'çizimde işaretsiz') : 'izometri yok') + '</span></button>';
+  });
+  if(ids.length > 12) h += '<p class="hint">' + (ids.length - 12) + ' sonuç daha var, aramayı daraltın.</p>';
+  return h;
+}
+function phIzo(m){
+  var izo = m.querySelector('.izo'); if(!izo) return;
+  phCss();
+  var side = izo.querySelector('.izo-side'), main = izo.querySelector('.izo-main');
+  var top = document.createElement('div'); top.className = 'phs';
+  top.innerHTML = '<input type="search" id="phQ" placeholder="Nokta, konum veya bölge ara…" autocomplete="off" value="' + esc(PH.q) + '"><div class="phr" id="phR">' + (PH.show ? phSearchHtml() : '') + '</div>';
+  m.insertBefore(top, izo);
+  if(ui.sys){ var bar = document.createElement('div'); bar.className = 'phbar'; bar.innerHTML = '<span>Bölge: <b>' + esc(ui.sys) + '</b> (diğer noktalar soluk)</span><button class="btn small" data-ph="clr">Süzgeci kaldır</button>'; m.insertBefore(bar, izo); }
+  /* çizim seçimi + sayaç: görselin hemen üstüne */
+  var sel = side && side.querySelector('#izSel'), fld = sel && sel.closest('.field'), cnt = side && side.querySelector('#izcount');
+  if(main){ var row = document.createElement('div'); row.style.cssText = 'margin-bottom:8px'; if(fld) row.appendChild(fld); if(cnt) row.appendChild(cnt); main.insertBefore(row, main.firstChild); }
+  /* nokta listesi: katlanır */
+  var lb = side && side.querySelector('#izlistbox');
+  if(lb){ var det = document.createElement('details'); det.className = 'phlist'; det.innerHTML = '<summary>Çizimdeki noktaların listesi</summary>'; det.appendChild(lb); var lk = side.querySelector('#izlinks'); if(lk) det.appendChild(lk); izo.appendChild(det); }
+  var hint = main && main.querySelector('p.hint'); if(hint) hint.textContent = 'Çizimdeki numaralı noktaya dokunun: ölçüm kayıtları altta açılır. İki parmakla yakınlaştırın, sürükleyerek kaydırın.';
+  var dets = side && side.querySelector('details'); if(dets) dets.hidden = true;
+}
+function phClose(){ var s = document.getElementById('phSheet'); if(s) s.remove(); }
+function phSheet(id){
+  var p = db.points[id]; if(!p) return;
+  var list = ys(id).slice().reverse(), c = lastCalc(id), el = document.getElementById('phSheet');
+  if(!el){ el = document.createElement('div'); el.id = 'phSheet'; document.body.appendChild(el); }
+  var h = '<div style="display:flex;gap:10px;align-items:flex-start;justify-content:space-between"><div style="min-width:0"><h3>' + esc(p.name) + '</h3><div class="sub">' + esc(p.system) + (p.location ? ' · ' + esc(p.location) : '') + '</div></div><button class="btn small" data-ph="close">Kapat ✕</button></div>';
+  h += '<div style="margin-top:8px">' + chip(c) + '</div>';
+  h += '<div class="phy" style="margin-top:10px"><div class="vals"><div><span>Nominal</span><b>' + f2(p.nominal) + ' mm</b></div>' +
+    (c.has ? '<div><span>Son min</span><b>' + f2(c.s.min) + ' mm</b></div>' + (c.rate != null ? '<div><span>İncelme hızı</span><b>' + f2(c.rate) + ' mm/yıl</b></div>' : '') + (c.life != null ? '<div><span>Kalan ömür</span><b>' + f1(c.life) + ' yıl</b></div>' : '') : '') + '</div></div>';
+  h += '<h4 style="margin:14px 0 0;font-size:15px">Ölçüm kayıtları (' + list.length + ')</h4>';
+  if(!list.length) h += '<p class="hint">Bu nokta için ölçüm kaydı yok.</p>';
+  list.forEach(function(y, i){
+    var m = db.meas[id][y], s = C.stats(m.r), nx = list[i + 1] != null ? C.stats(db.meas[id][list[i + 1]].r) : null, dl = nx ? s.min - nx.min : null;
+    h += '<div class="phy"><div class="row"><b>' + PL(y) + '</b><span>' + s.n + ' okuma</span></div><div class="vals">' +
+      '<div><span>Min</span><b>' + f2(s.min) + '</b></div><div><span>Ort.</span><b>' + f2(s.avg) + '</b></div><div><span>Maks</span><b>' + f2(s.max) + '</b></div>' +
+      '<div><span>Önceki yıla göre</span><b>' + (dl == null ? '—' : sgn(dl)) + '</b></div></div>' +
+      (m.replacedAfter ? '<div class="hint" style="margin-top:4px">Bu ölçümden sonra parça değişti.</div>' : '') +
+      (m.note ? '<div style="margin-top:6px;font-size:13px">' + esc(m.note) + '</div>' : '') + '</div>';
+  });
+  h += '<div class="row-flex" style="margin-top:12px"><button class="btn small" data-ph="detail" data-id="' + id + '">Tüm detay ve grafik</button></div>';
+  el.innerHTML = h; el.scrollTop = 0;
+}
+function phGoPoint(id){
+  var d = drawingOfId(id), k = homeKey(id);
+  PH.show = false;
+  if(d && k){ ui.sys = ''; ui.q = ''; ui2.pn = k; ui2.sel = id; ui2.fit = true; ui2.focusId = markOf(id) ? id : null; ui.tab = 'izo'; render(); }
+  else toast('Bu noktanın izometrisi ekli değil; yalnızca ölçüm kayıtları gösteriliyor.');
+  phSheet(id);
+}
+function phGoSystem(sy){
+  var ids = Object.keys(db.points).filter(function(id){ return db.points[id].system === sy; }), cnt = {}, best = '', bn = 0;
+  ids.forEach(function(id){ var k = homeKey(id); if(k && markOf(id)){ cnt[k] = (cnt[k] || 0) + 1; if(cnt[k] > bn){ bn = cnt[k]; best = k; } } });
+  PH.show = false;
+  if(!best){ toast('Bu bölgenin noktaları çizimde işaretli değil.'); return; }
+  ui.sys = sy; ui2.pn = best; ui2.sel = null; ui2.fit = true; ui.tab = 'izo'; phClose(); render();
+}
+document.addEventListener('input', function(e){
+  if(!phRO() || !e.target || e.target.id !== 'phQ') return;
+  PH.q = e.target.value; PH.show = true;
+  var r = document.getElementById('phR'); if(r) r.innerHTML = phSearchHtml();
+});
+document.addEventListener('click', function(e){
+  if(!phRO() || !e.target || !e.target.closest) return;
+  var mk = e.target.closest('.mk[data-iz="mk"]');
+  if(mk && mk.dataset.id){ phSheet(mk.dataset.id); return; }
+  var t = e.target.closest('[data-ph]'); if(!t) return;
+  var a = t.dataset.ph;
+  if(a === 'pt') phGoPoint(t.dataset.id);
+  else if(a === 'sys') phGoSystem(t.dataset.s);
+  else if(a === 'clr'){ ui.sys = ''; render(); }
+  else if(a === 'close') phClose();
+  else if(a === 'detail'){ ui.detail = t.dataset.id; ui.editYear = null; rDetail(); }
+}, true);
+var _phRIzo = rIzo;
+rIzo = function(m){ var r = _phRIzo(m); if(phRO()){ try{ phIzo(m); }catch(err){ if(window.console) console.error(err); } } return r; };
+var _phRender = render;
+render = function(){ var r = _phRender.apply(this, arguments); if(phRO()){ document.body.classList.toggle('ph-izo', ui.tab === 'izo'); if(ui.tab !== 'izo') phClose(); } return r; };
+
 load(); render(); hgUi(); authInit();
 })();
 </script></body></html>
