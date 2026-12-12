@@ -2036,6 +2036,7 @@ function openAddModal(preKey){
     '<div class="field"><label for="izPn">Hangi proje numarasının izometrisi?</label><select id="izPn" data-izc="pn"><option value="">Seçin…</option>'+opts+'<option value="__own">Listede yok — proje no yazacağım</option></select></div>'+
     '<div class="field" id="izOwnW" hidden><label for="izOwn">Proje no</label><input type="text" id="izOwn"></div>'+
     '<div class="field"><label for="izTitle">Başlık</label><input type="text" id="izTitle" placeholder="Çizim başlığı"></div>'+
+    '<div class="field" id="izQ">'+izQHtml(null, 2400, 'Dosya seçince tahmini boyutlar görünür.')+'</div>'+
     '<p class="hint" id="izMsg">Aynı proje numaralı çizim varsa yenisiyle değiştirilir; işaretler korunur. PDF’in ilk sayfası kullanılır.</p>'+
     '<div class="row-flex" style="justify-content:flex-end"><button class="btn" data-iz="addCancel">Vazgeç</button><button class="btn primary" data-iz="addGo" id="izGo">Ekle</button></div></div></div>';
 }
@@ -2068,27 +2069,75 @@ function canvasToData(cv){
   ctx.putImageData(im, 0, 0);
   return cv.toDataURL('image/png');
 }
-function fileToImage(file){
-  var MAXW = 4800;
+/* ---- İzometri kalite seçimi: tek tam çözünürlük tuval + seçilen genişliğe indirgeme ---- */
+var izCv = null, izCvFile = null;
+var IZ_Q = [{ w:1600, n:'Küçük' }, { w:2400, n:'Orta' }, { w:3200, n:'Yüksek' }, { w:4800, n:'Çok yüksek' }];
+function izMb(n){ return (n / 1048576).toFixed(1).replace('.', ',') + ' MB'; }
+function izRender(file){
+  if(izCv && izCvFile === file) return Promise.resolve(izCv);
+  var MAXW = 4800, p;
   if(/\.pdf$/i.test(file.name) || file.type === 'application/pdf'){
-    return loadPdfJs().then(function(pdfjs){
+    p = loadPdfJs().then(function(pdfjs){
       return file.arrayBuffer().then(function(buf){ return pdfjs.getDocument({ data: buf }).promise; });
     }).then(function(pdf){ return pdf.getPage(1); }).then(function(page){
       var vp1 = page.getViewport({ scale: 1 }), sc = Math.min(6, MAXW / vp1.width), vp = page.getViewport({ scale: sc });
       var cv = document.createElement('canvas'); cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
       var ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
-      return page.render({ canvasContext: ctx, viewport: vp }).promise.then(function(){ return { img: canvasToData(cv), w: cv.width, h: cv.height }; });
+      return page.render({ canvasContext: ctx, viewport: vp }).promise.then(function(){ return cv; });
+    });
+  } else {
+    p = new Promise(function(res, rej){
+      var u = URL.createObjectURL(file), im = new Image();
+      im.onload = function(){
+        var sc = Math.min(1, MAXW / im.naturalWidth), cv = document.createElement('canvas'); cv.width = Math.round(im.naturalWidth*sc); cv.height = Math.round(im.naturalHeight*sc);
+        var ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height); ctx.drawImage(im, 0, 0, cv.width, cv.height);
+        URL.revokeObjectURL(u); res(cv);
+      };
+      im.onerror = function(){ URL.revokeObjectURL(u); rej(new Error('Görsel okunamadı')); };
+      im.src = u;
     });
   }
-  return new Promise(function(res, rej){
-    var u = URL.createObjectURL(file), im = new Image();
-    im.onload = function(){
-      var sc = Math.min(1, MAXW / im.naturalWidth), cv = document.createElement('canvas'); cv.width = Math.round(im.naturalWidth*sc); cv.height = Math.round(im.naturalHeight*sc);
-      var ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height); ctx.drawImage(im, 0, 0, cv.width, cv.height);
-      URL.revokeObjectURL(u); res({ img: canvasToData(cv), w: cv.width, h: cv.height });
-    };
-    im.onerror = function(){ URL.revokeObjectURL(u); rej(new Error('Görsel okunamadı')); };
-    im.src = u;
+  return p.then(function(cv){ izCv = cv; izCvFile = file; return cv; });
+}
+function izEncode(cv, w){
+  var sc = Math.min(1, w / cv.width), c2 = document.createElement('canvas');
+  c2.width = Math.max(1, Math.round(cv.width * sc)); c2.height = Math.max(1, Math.round(cv.height * sc));
+  var g = c2.getContext('2d'); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c2.width, c2.height); g.drawImage(cv, 0, 0, c2.width, c2.height);
+  var r = { img: canvasToData(c2), w: c2.width, h: c2.height }; c2.width = c2.height = 0; return r;
+}
+function fileToImage(file, w){ return izRender(file).then(function(cv){ return izEncode(cv, w || 4800); }); }
+function izQw(){ var r = document.querySelector('input[name="izQ"]:checked'); return r ? +r.value : 2400; }
+function izQHtml(sizes, keep, note){
+  var h = '<label>Çizim kalitesi</label>', seen = {};
+  IZ_Q.forEach(function(q){
+    var eff = sizes ? sizes[q.w].w : q.w; if(sizes){ if(seen[eff]) return; seen[eff] = 1; }
+    var lab = q.n + ' (' + eff + ' px' + (sizes ? ', ' + izMb(sizes[q.w].bytes) : '') + ')';
+    h += '<label class="lg" style="gap:8px;display:flex;align-items:center;margin:4px 0"><input type="radio" name="izQ" value="' + q.w + '"' + (q.w === (keep || 2400) ? ' checked' : '') + '> ' + lab + '</label>';
+  });
+  if(note) h += '<p class="hint" style="margin:4px 0 0">' + note + '</p>';
+  return h;
+}
+var izEstTok = 0;
+function izEstimate(file){
+  var box = document.getElementById('izQ'); if(!box) return;
+  var tok = ++izEstTok, keep = izQw();
+  if(!file){ box.innerHTML = izQHtml(null, keep, 'Dosya seçince tahmini boyutlar görünür.'); return; }
+  box.innerHTML = izQHtml(null, keep, /\.pdf$/i.test(file.name) ? 'PDF çiziliyor, boyutlar hesaplanıyor… (ilk seferde PDF kütüphanesi çevrimiçi indirilir)' : 'Boyutlar hesaplanıyor…');
+  izRender(file).then(function(cv){
+    var sizes = {}, i = 0;
+    (function next(){
+      if(tok !== izEstTok) return;
+      if(i >= IZ_Q.length){
+        var b = document.getElementById('izQ'); if(b) b.innerHTML = izQHtml(sizes, keep, 'Boyutlar çizimin panele ekleneceği tahmini veri boyutudur. Sonuçtan memnun kalmazsanız aynı çizimi başka kaliteyle yeniden ekleyebilirsiniz (işaretler korunur).');
+        return;
+      }
+      var q = IZ_Q[i++], r = izEncode(cv, q.w); sizes[q.w] = { w: r.w, bytes: r.img.length };
+      setTimeout(next, 0);
+    })();
+  }).catch(function(err){
+    if(tok !== izEstTok) return;
+    var b = document.getElementById('izQ'); if(b) b.innerHTML = izQHtml(null, keep, 'Boyut hesaplanamadı: ' + esc(err.message));
   });
 }
 function addGo(){
@@ -2101,7 +2150,8 @@ function addGo(){
   var title = $('#izTitle').value.trim() || pn;
   var btn = $('#izGo'); btn.disabled = true; btn.textContent = 'İşleniyor…';
   msg.textContent = /\.pdf$/i.test(f.name) ? 'PDF çiziliyor… (ilk seferde PDF kütüphanesi çevrimiçi indirilir, büyük çizimlerde birkaç saniye sürebilir.)' : 'Görsel hazırlanıyor…';
-  fileToImage(f).then(function(r){
+  fileToImage(f, izQw()).then(function(r){
+    izCv = null; izCvFile = null;
     var k = pnKey(pn);
     aux.iso.drawings[k] = { projectNo: pn, title: title, img: r.img, w: r.w, h: r.h, addedAt: Date.now() };
     ui2.pn = k; ui2.sel = null; ui2.place = null; ui2.fit = true; ui.tab = 'izo';
@@ -2676,7 +2726,7 @@ document.addEventListener('change', function(e){
     if(c === 'sel'){ ui2.pn = t.value; ui2.sel = null; ui2.place = null; ui2.fit = true; render(); }
     else if(c === 'reg'){ var dd = aux.iso.drawings[ui2.pn]; if(dd){ var sy = ensureSys(dd), ix = sy.indexOf(t.dataset.sys); if(t.checked && ix < 0) sy.push(t.dataset.sys); if(!t.checked && ix >= 0) sy.splice(ix, 1); auxSave('Bağlı bölgeler güncellendi.', true); refreshIso(); } }
     else if(c === 'planHi'){ ui2.planHi = t.checked; refreshIso(); }
-    else if(c === 'file'){ var g = izGuess(t.files[0] && t.files[0].name); if(g.key && !$('#izPn').value) $('#izPn').value = g.key; if(!$('#izTitle').value) $('#izTitle').value = g.title; }
+    else if(c === 'file'){ var g = izGuess(t.files[0] && t.files[0].name); if(g.key && !$('#izPn').value) $('#izPn').value = g.key; if(!$('#izTitle').value) $('#izTitle').value = g.title; izEstimate(t.files[0]); }
     else if(c === 'pn'){ $('#izOwnW').hidden = t.value !== '__own'; if(t.value && t.value !== '__own' && !$('#izTitle').value){ var h = izProjects().filter(function(o){ return o.k === t.value; })[0]; if(h && h.title) $('#izTitle').value = h.title; } }
     else if(c === 'auxFile'){
       var f = t.files[0]; if(!f) return; var fr = new FileReader();
